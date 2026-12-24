@@ -27,12 +27,17 @@ class GNNPropagator(Component):
         patience: Stop after this many epochs without the training loss improving
             (None disables early stopping).
         lr: Adam learning rate.
+        weight_decay: Adam weight decay (L2 penalty); 0 disables it.
+        label_smoothing: Label smoothing of the cross-entropy loss, from 0 (none) to 1.
         num_layers: Number of layers in the model.
         label_attribute: Node attribute holding the labels; -1 marks unlabeled nodes.
             Predictions are written back into it.
         graph_embedding_attribute: Node attribute holding the input features.
         propagating_mask: Optional boolean mask over the target nodes; only unlabeled
             nodes inside it receive a predicted label (None means all of them).
+        seed: Seeds PyTorch's global random generator right before the model is built,
+            making its initial weights and dropout reproducible (None leaves the
+            generator as it is).
     """
 
     source = None
@@ -46,7 +51,10 @@ class GNNPropagator(Component):
             num_layers=2,
             label_attribute='pseudo_y',
             graph_embedding_attribute='x',
-            propagating_mask=None
+            propagating_mask=None,
+            weight_decay=0.0,
+            label_smoothing=0.0,
+            seed=None
         ):
         self.hidden_channels = hidden_channels
         self.epochs = epochs
@@ -56,12 +64,18 @@ class GNNPropagator(Component):
         self.label_attribute = label_attribute
         self.graph_embedding_attribute = graph_embedding_attribute
         self.propagating_mask = propagating_mask
+        self.weight_decay = weight_decay
+        self.label_smoothing = label_smoothing
+        self.seed = seed
 
         self.str_parameters = {
             'hidden_channels': hidden_channels,
             'epochs': epochs,
             'patience': patience,
             'lr': lr,
+            'weight_decay': weight_decay,
+            'label_smoothing': label_smoothing,
+            'seed': seed,
             'num_layers': num_layers,
             'label_attribute': label_attribute,
             'graph_embedding_attribute': graph_embedding_attribute
@@ -84,7 +98,7 @@ class GNNPropagator(Component):
         """Called with the trained model, after labels are written. No-op by default."""
 
     def _train(self, model, inputs, train_mask, targets):
-        optimizer = torch.optim.Adam(model.parameters(), lr=self.lr)
+        optimizer = torch.optim.Adam(model.parameters(), lr=self.lr, weight_decay=self.weight_decay)
 
         min_loss = None
         curr_patience = 0
@@ -93,7 +107,7 @@ class GNNPropagator(Component):
             optimizer.zero_grad()
 
             out = self._forward(model, inputs)
-            loss = F.cross_entropy(out[train_mask], targets)
+            loss = F.cross_entropy(out[train_mask], targets, label_smoothing=self.label_smoothing)
 
             if self.patience is not None and curr_patience == self.patience:
                 logger.info('Early stopping due to patience = %s', self.patience)
@@ -119,6 +133,9 @@ class GNNPropagator(Component):
             and their softmax probabilities for all target nodes, and the trained model.
         """
         unique_labels, targets = torch.unique(target_data[self.label_attribute][train_mask], sorted=True, return_inverse=True)
+
+        if self.seed is not None:
+            torch.manual_seed(self.seed)
 
         model = self._build_model(inputs, len(unique_labels))
         self._train(model, inputs, train_mask, targets)
