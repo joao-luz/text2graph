@@ -14,10 +14,14 @@ class GCN(torch.nn.Module):
         out_channels: Size of the output, e.g. the number of classes.
         num_layers: Number of `GCNConv` layers, at least 1 (then `hidden_channels`
             is unused).
+        dropout: Dropout probability after the ReLU of each hidden layer (so unused
+            with a single layer); 0 disables it.
     """
 
-    def __init__(self, in_channels, hidden_channels, out_channels, num_layers=2):
+    def __init__(self, in_channels, hidden_channels, out_channels, num_layers=2, dropout=0.0):
         super().__init__()
+
+        self.dropout = dropout
 
         self.convs = torch.nn.ModuleList()
         for i in range(num_layers):
@@ -31,6 +35,7 @@ class GCN(torch.nn.Module):
             x = conv(x, edge_index)
             if i < len(self.convs) - 1:
                 x = F.relu(x)
+                x = F.dropout(x, p=self.dropout, training=self.training)
         return x
 
 
